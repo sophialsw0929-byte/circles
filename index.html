@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="同心圓遊戲">
+    
+    <title>視覺動感同心圓遊戲</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            touch-action: none; 
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        /* 改用 Canvas 繪製同心圓 */
+        #circlesCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        #touch-area {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            cursor: pointer;
+        }
+
+        #settings-btn {
+            position: absolute;
+            top: env(safe-area-inset-top, 20px);
+            right: env(safe-area-inset-right, 20px);
+            margin-top: 20px;
+            z-index: 10;
+            font-size: 24px;
+            padding: 15px 25px;
+            background-color: rgba(0, 0, 0, 0.6);
+            color: #fff;
+            border: 2px solid #fff;
+            border-radius: 10px;
+            cursor: pointer;
+            font-weight: bold;
+            opacity: 0.3;
+            transition: opacity 0.3s;
+        }
+
+        #settings-btn:active, #settings-btn:hover {
+            opacity: 1;
+        }
+
+        #settings-panel {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.95);
+            z-index: 20;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            overflow-y: auto;
+            padding: 20px 0;
+        }
+
+        .setting-group {
+            margin: 15px 0;
+            text-align: center;
+        }
+
+        .setting-group label {
+            font-size: 28px;
+            display: block;
+            margin-bottom: 10px;
+            font-weight: bold;
+        }
+
+        select, input[type="range"] {
+            font-size: 22px;
+            padding: 10px;
+            width: 320px;
+            border-radius: 8px;
+        }
+
+        input[type="range"] {
+            height: 40px;
+        }
+
+        #close-settings {
+            margin-top: 30px;
+            margin-bottom: 30px;
+            font-size: 28px;
+            padding: 15px 40px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 15px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="circlesCanvas"></canvas>
+    <div id="touch-area"></div>
+    <button id="settings-btn">⚙️</button>
+
+    <div id="settings-panel">
+        <div class="setting-group">
+            <label for="interaction-mode">手指離開屏幕後：</label>
+            <select id="interaction-mode">
+                <option value="delay">2秒後才暫停 (防手震/滑開)</option>
+                <option value="immediate">即時暫停</option>
+                <option value="toggle">不自動暫停 (需再次點擊)</option>
+            </select>
+        </div>
+
+        <div class="setting-group">
+            <label for="color-select">選擇顏色配搭：</label>
+            <select id="color-select">
+                <option value="#ffffff,#000000">黑白 (預設)</option>
+                <option value="#ff0000,#000000">紅黑</option>
+                <option value="#ff0000,#ffffff">紅白</option>
+                <option value="#ffff00,#000000">黃黑</option>
+                <option value="#ffff00,#ffffff">黃白</option>
+                <option value="#0000ff,#000000">藍黑</option>
+                <option value="#0000ff,#ffffff">藍白</option>
+                <option value="#00ff00,#000000">綠黑</option>
+                <option value="#00ff00,#ffffff">綠白</option>
+            </select>
+        </div>
+
+        <div class="setting-group">
+            <label for="width-slider">圓環寬度：</label>
+            <input type="range" id="width-slider" min="20" max="300" step="10" value="100">
+        </div>
+
+        <div class="setting-group">
+            <label for="speed-slider">擴散速度：</label>
+            <input type="range" id="speed-slider" min="0.5" max="5" step="0.5" value="2" dir="rtl">
+        </div>
+
+        <button id="close-settings">完成並返回</button>
+    </div>
+
+    <audio id="bgMusic" loop>
+        <source src="happy.mp3" type="audio/mpeg">
+    </audio>
+
+    <script>
+        const canvas = document.getElementById('circlesCanvas');
+        const ctx = canvas.getContext('2d');
+        const touchArea = document.getElementById('touch-area');
+        const bgMusic = document.getElementById('bgMusic');
+        const settingsBtn = document.getElementById('settings-btn');
+        const settingsPanel = document.getElementById('settings-panel');
+        const closeSettingsBtn = document.getElementById('close-settings');
+        
+        const interactionModeSelect = document.getElementById('interaction-mode');
+        const colorSelect = document.getElementById('color-select');
+        const widthSlider = document.getElementById('width-slider');
+        const speedSlider = document.getElementById('speed-slider');
+
+        // 遊戲狀態與設定變數
+        let isPlaying = false;
+        let audioUnlocked = false;
+        let pauseTimeout = null; 
+        let currentMode = 'delay'; 
+        let animationFrameId;
+        
+        // 繪圖變數
+        let color1 = '#ffffff';
+        let color2 = '#000000';
+        let lineWidth = 100;
+        let speedValue = 2; // 秒
+        let phase = 0; // 用於控制向外擴散的位移量
+        let lastTime = 0;
+
+        // 處理 Retina 高清螢幕 (iPad) 的縮放，防止模糊
+        function resizeCanvas() {
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = window.innerWidth * dpr;
+            canvas.height = window.innerHeight * dpr;
+            ctx.scale(dpr, dpr);
+            if (!isPlaying) draw(); // 視窗改變時重繪一次靜態畫面
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        // 核心繪圖函數：畫出同心圓
+        function draw() {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            const centerX = w / 2;
+            const centerY = h / 2;
+            
+            // 清空畫面並填滿背景色(color2)
+            ctx.clearRect(0, 0, w, h);
+            ctx.fillStyle = color2;
+            ctx.fillRect(0, 0, w, h);
+
+            // 計算螢幕最遠對角線距離，決定要畫多大
+            const maxR = Math.hypot(centerX, centerY);
+            const cycleLength = lineWidth * 2;
+            const numCycles = Math.ceil(maxR / cycleLength) + 1;
+
+            // 從最外層畫到最內層，不斷覆蓋上去，做出同心圓效果
+            for (let i = numCycles; i >= 0; i--) {
+                const baseR = i * cycleLength + phase;
+                const rOuter = baseR;
+                const rInner = baseR - lineWidth;
+
+                if (rOuter > 0) {
+                    ctx.beginPath();
+                    ctx.arc(centerX, centerY, rOuter, 0, Math.PI * 2);
+                    ctx.fillStyle = color1;
+                    ctx.fill();
+                }
+
+                if (rInner > 0) {
+                    ctx.beginPath();
+                    ctx.arc(centerX, centerY, rInner, 0, Math.PI * 2);
+                    ctx.fillStyle = color2;
+                    ctx.fill();
+                }
+            }
+        }
+
+        // 動畫循環函數
+        function animate(time) {
+            if (!isPlaying) return;
+            if (!lastTime) lastTime = time;
+            
+            const deltaTime = time - lastTime;
+            lastTime = time;
+
+            // 根據速度計算這 1 幀要往外推多少距離
+            const cycleTime = speedValue * 1000; 
+            const distance = (lineWidth * 2) * (deltaTime / cycleTime);
+            
+            phase += distance;
+            if (phase >= lineWidth * 2) {
+                phase -= lineWidth * 2; // 保持循環
+            }
+
+            draw();
+            animationFrameId = requestAnimationFrame(animate);
+        }
+
+        // 解鎖 iPad 音頻
+        function unlockAudio() {
+            if (!audioUnlocked) {
+                bgMusic.play().then(() => {
+                    bgMusic.pause();
+                    bgMusic.currentTime = 0;
+                    audioUnlocked = true;
+                }).catch(e => console.log("Audio unlock failed:", e));
+            }
+        }
+
+        function startGame() {
+            if (pauseTimeout) {
+                clearTimeout(pauseTimeout);
+                pauseTimeout = null;
+            }
+            if (!isPlaying) {
+                isPlaying = true;
+                lastTime = 0; // 重置時間差
+                animationFrameId = requestAnimationFrame(animate);
+                bgMusic.play().catch(e => console.log(e));
+            }
+        }
+
+        function stopGame() {
+            if (isPlaying) {
+                isPlaying = false;
+                cancelAnimationFrame(animationFrameId);
+                bgMusic.pause();
+            }
+        }
+
+        // --- 觸控與滑鼠事件 ---
+        function handleTouchStart(e) {
+            e.preventDefault();
+            unlockAudio();
+            if (currentMode === 'toggle') {
+                if (isPlaying) stopGame(); else startGame();
+            } else {
+                startGame();
+            }
+        }
+
+        function handleTouchEnd(e) {
+            e.preventDefault();
+            if (currentMode === 'immediate') {
+                stopGame();
+            } else if (currentMode === 'delay') {
+                if (pauseTimeout) clearTimeout(pauseTimeout);
+                pauseTimeout = setTimeout(() => {
+                    stopGame();
+                }, 2000); 
+            }
+        }
+
+        touchArea.addEventListener('touchstart', handleTouchStart, {passive: false});
+        touchArea.addEventListener('touchend', handleTouchEnd, {passive: false});
+        touchArea.addEventListener('touchcancel', handleTouchEnd, {passive: false});
+        
+        touchArea.addEventListener('mousedown', handleTouchStart);
+        touchArea.addEventListener('mouseup', handleTouchEnd);
+        touchArea.addEventListener('mouseleave', handleTouchEnd);
+
+        // --- 設定面板處理 ---
+        settingsBtn.addEventListener('click', (e) => {
+            e.stopPropagation(); 
+            settingsPanel.style.display = 'flex';
+            stopGame(); 
+            if (pauseTimeout) clearTimeout(pauseTimeout);
+        });
+
+        closeSettingsBtn.addEventListener('click', () => {
+            settingsPanel.style.display = 'none';
+        });
+
+        interactionModeSelect.addEventListener('change', (e) => {
+            currentMode = e.target.value;
+            stopGame(); 
+        });
+
+        colorSelect.addEventListener('change', (e) => {
+            const colors = e.target.value.split(',');
+            color1 = colors[0];
+            color2 = colors[1];
+            if (!isPlaying) draw();
+        });
+
+        widthSlider.addEventListener('input', (e) => {
+            lineWidth = parseInt(e.target.value, 10);
+            phase = phase % (lineWidth * 2); // 避免調整寬度時畫面跳躍
+            if (!isPlaying) draw();
+        });
+
+        speedSlider.addEventListener('input', (e) => {
+            speedValue = parseFloat(e.target.value);
+        });
+
+        // 初始化
+        resizeCanvas();
+    </script>
+</body>
+</html>
